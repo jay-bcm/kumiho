@@ -9,11 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/jpeg"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,10 +25,10 @@ import (
 	_ "image/gif" // GIF 디코딩 지원
 	_ "image/png" // PNG 디코딩 지원
 
-	"github.com/disintegration/imaging"
 	"github.com/gen2brain/go-fitz"
 	"github.com/gofiber/fiber/v2"
-	_ "golang.org/x/image/bmp"  // BMP 디코딩 지원
+	_ "golang.org/x/image/bmp" // BMP 디코딩 지원
+	xdraw "golang.org/x/image/draw"
 	_ "golang.org/x/image/tiff" // TIFF 디코딩 지원
 	_ "golang.org/x/image/webp" // WebP 디코딩 지원
 	"golang.org/x/sync/singleflight"
@@ -53,6 +56,7 @@ type ImageHandler struct {
 	pdfPageCacheMaxSize  int
 	pdfPageSingleFlight  singleflight.Group
 	thumbnailResize      thumbnailResizeCache
+	resizeSem            chan struct{}
 }
 
 type pdfPageCacheEntry struct {
@@ -76,6 +80,7 @@ func NewImageHandler(
 		authService:          authService,
 		config:               cfg,
 		pdfThumbFailCooldown: make(map[string]time.Time),
+		resizeSem:            make(chan struct{}, max(2, min(4, runtime.NumCPU()))),
 		pdfPageCache:         make(map[string]*list.Element),
 		pdfPageCacheList:     list.New(),
 		pdfPageCacheMaxSize:  120,
@@ -524,23 +529,51 @@ func (h *ImageHandler) readImageFromArchive(archivePath, imagePath string) ([]by
 
 // resizeImage 이미지 리사이즈 (Hybrid 캐싱)
 func (h *ImageHandler) resizeImage(data []byte, width int) ([]byte, error) {
+	if h.resizeSem != nil {
+		h.resizeSem <- struct{}{}
+		defer func() { <-h.resizeSem }()
+	}
 	// 이미지 디코딩
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return data, err
 	}
 
-	// 현재 크기가 요청 크기보다 작으면 원본 반환
-	if img.Bounds().Dx() <= width {
+	bounds := img.Bounds()
+	srcW, srcH := bounds.Dx(), bounds.Dy()
+	if srcW <= 0 || srcH <= 0 {
 		return data, nil
 	}
 
-	// 리사이즈 (비율 유지)
-	resized := imaging.Resize(img, width, 0, imaging.Lanczos)
+	// 초장문 웹툰 스트립(예: 690x19684)은 상단 2.5:1 영역만 잘라 썸네일 생성 비용과 출력 크기를 절감
+	const maxThumbnailAspectRatio = 2.5
+	srcRect := bounds
+	maxH := int(math.Round(float64(srcW) * maxThumbnailAspectRatio))
+	if maxH > 0 && srcH > maxH {
+		srcRect = image.Rect(bounds.Min.X, bounds.Min.Y, bounds.Max.X, bounds.Min.Y+maxH)
+	}
+
+	// 현재 크기가 요청 크기 이하이고 세로 크롭도 불필요하면 원본 반환
+	if srcW <= width && srcRect == bounds {
+		return data, nil
+	}
+
+	dstW := width
+	if srcW < dstW {
+		dstW = srcW
+	}
+	dstH := int(math.Round(float64(srcRect.Dy()) * float64(dstW) / float64(srcRect.Dx())))
+	if dstH < 1 {
+		dstH = 1
+	}
+
+	// x/image/draw.ApproxBiLinear는 YCbCr 원본을 풀해상도 NRGBA 복사 없이 직접 축소
+	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
+	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, srcRect, draw.Src, nil)
 
 	// JPEG로 인코딩
 	var buf bytes.Buffer
-	if err := imaging.Encode(&buf, resized, imaging.JPEG, imaging.JPEGQuality(85)); err != nil {
+	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 85}); err != nil {
 		return data, err
 	}
 
