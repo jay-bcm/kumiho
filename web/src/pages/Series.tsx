@@ -14,6 +14,7 @@ import { useLibraryStore } from "../stores/libraryStore";
 import { useAudioPlayerStore } from "../stores/audioPlayerStore";
 import { buildViewerRouteState } from "../utils/viewerRouteState";
 import { rememberReturnFocus, takeReturnFocus } from "../utils/returnFocus";
+import { stripDuplicateSeriesPrefix } from "../utils/titlePrefix";
 import { prefersReducedMotion } from "../utils/reducedMotion";
 import { findMissingNumberRanges } from "../utils/missingNumbers";
 import styles from "./Series.module.css";
@@ -533,7 +534,10 @@ export function SeriesPage() {
                     className={styles.volumeCardAnchor}
                   >
                     <SeriesCard
-                      item={volume}
+                      item={{
+                        ...volume,
+                        title: stripDuplicateSeriesPrefix(series.title, volume.title, series.path),
+                      }}
                       type="volume"
                       progressStyle="overlay"
                       extensionBadgePlacement="meta"
