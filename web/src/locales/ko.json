@@ -587,6 +587,19 @@
         "order_failed": "순서 저장에 실패했습니다.",
         "visibility_failed": "가시성 변경에 실패했습니다.",
         "empty_fields": "이름과 경로를 입력해주세요."
+      },
+      "metadata_rules": {
+        "title": "메타데이터 인식 규칙",
+        "reset": "기본값 복원",
+        "unit_volume": "권",
+        "unit_chapter": "화",
+        "mode_extracted": "번호 추출",
+        "mode_sequential": "순차 (+1)",
+        "name_placeholder": "규칙 이름 (예: Book 접두사)",
+        "pattern_placeholder": "정규식 (예: (?i)Book\\s*(?P<volume>\\d+))",
+        "add": "규칙 추가",
+        "tester_label": "규칙 테스트 (파일명 입력)",
+        "tester_no_match": "일치하는 사용자/범위 규칙 없음 (기본 권/화 파서 적용)"
       }
     },
     "users": {
