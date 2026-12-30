@@ -830,7 +830,8 @@
       "reset_chapter_msg": "독서 기록을 초기화하시겠습니까?",
       "reset_chapter_complete_msg": "완독 상태를 해제하고 독서 기록을 초기화하시겠습니까?",
       "reset_chapter_title": "완독 해제 (초기화)",
-      "no_readable_chapter": "읽을 수 있는 챕터가 없습니다."
+      "no_readable_chapter": "읽을 수 있는 챕터가 없습니다.",
+      "resync_failed": "시리즈 재동기화에 실패했습니다."
     },
     "card": {
       "menu_tooltip": "더보기"
@@ -907,6 +908,10 @@
         "reset_warning_unmanaged_asset": "관리 대상이 아닌 자산 {{asset}} 은(는) 건너뛰었습니다.",
         "reset_warning_remove_failed": "자산 {{asset}} 삭제에 실패했습니다."
       }
+    },
+    "actions": {
+      "resync": "시리즈 재동기화",
+      "resyncing": "스캔 중..."
     }
   },
   "volume": {

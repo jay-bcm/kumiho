@@ -830,7 +830,8 @@
       "reset_chapter_msg": "読書記録をリセットしますか？",
       "reset_chapter_complete_msg": "既読状態を解除して読書記録をリセットしますか？",
       "reset_chapter_title": "既読解除 (リセット)",
-      "no_readable_chapter": "読める話がありません。"
+      "no_readable_chapter": "読める話がありません。",
+      "resync_failed": "シリーズの再同期に失敗しました。"
     },
     "card": {
       "menu_tooltip": "メニュー"
@@ -907,6 +908,10 @@
         "reset_warning_unmanaged_asset": "管理対象外のアセット {{asset}} はスキップしました。",
         "reset_warning_remove_failed": "アセット {{asset}} の削除に失敗しました。"
       }
+    },
+    "actions": {
+      "resync": "シリーズ再同期",
+      "resyncing": "スキャン中..."
     }
   },
   "volume": {

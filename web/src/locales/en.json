@@ -830,7 +830,8 @@
       "reset_chapter_msg": "Do you want to reset reading progress?",
       "reset_chapter_complete_msg": "Do you want to unmark as read and reset reading progress?",
       "reset_chapter_title": "Unmark as Read (Reset)",
-      "no_readable_chapter": "No readable chapters available."
+      "no_readable_chapter": "No readable chapters available.",
+      "resync_failed": "Failed to resync series."
     },
     "card": {
       "menu_tooltip": "More"
@@ -907,6 +908,10 @@
         "reset_warning_unmanaged_asset": "Skipped unmanaged asset {{asset}}.",
         "reset_warning_remove_failed": "Failed to remove asset {{asset}}."
       }
+    },
+    "actions": {
+      "resync": "Resync Series",
+      "resyncing": "Scanning..."
     }
   },
   "volume": {
