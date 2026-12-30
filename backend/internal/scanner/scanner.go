@@ -1836,6 +1836,7 @@ func (s *Scanner) scanSeriesContent(ctx context.Context, series *model.Series, e
 	volNumMap := make(map[string]int)
 	volUnitMap := make(map[string]string) // Store unit type
 	lastVolNum := -1                      // 0번 볼륨(Prologue) 허용을 위해 -1부터 시작
+	parseRules := CompileVolumeParseRules(repository.GetVolumeParseRulesJSON(s.settingRepo))
 
 	for _, name := range names {
 		displayName := strings.TrimSuffix(name, filepath.Ext(name))
@@ -1845,7 +1846,7 @@ func (s *Scanner) scanSeriesContent(ctx context.Context, series *model.Series, e
 		entry := entryMap[name]
 
 		// 폴더인 경우에도 번호 및 단위 파싱 시도 (1부, 2부 등 대응)
-		num, unit, ok := parseVolumeNumber(displayName)
+		num, unit, sequential, ok := parseVolumeNumberWithRules(displayName, entry != nil && entry.IsDir(), parseRules)
 		if ok {
 			parsedNum = num
 			parsedUnit = unit
@@ -1858,7 +1859,14 @@ func (s *Scanner) scanSeriesContent(ctx context.Context, series *model.Series, e
 
 		// 할당할 번호 결정 (Strategy: Monotonic)
 		assignNum := 0
-		if ok && parsedNum == 0 {
+		if ok && sequential {
+			if lastVolNum < 0 {
+				assignNum = 1
+			} else {
+				assignNum = lastVolNum + 1
+			}
+			lastVolNum = assignNum
+		} else if ok && parsedNum == 0 {
 			// 0번(Prologue)인 경우 강제로 0 할당, 메인 번호 흐름(lastVolNum)에 영향 주지 않음
 			assignNum = 0
 		} else if ok {
