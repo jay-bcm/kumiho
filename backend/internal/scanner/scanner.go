@@ -2812,6 +2812,70 @@ func (s *Scanner) analyzeArchiveAsVolume(archivePath, title string, volumeNum in
 		Extension:    strings.ToUpper(strings.TrimPrefix(filepath.Ext(archivePath), ".")),
 	}
 
+	// ZIP/CBZ 내부에 이미지가 없고 .epub 리스트만 또는 .txt 리스트만 있는 경우 각 항목을 개별 챕터로 등록
+	// 일반 이미지 ZIP/CBZ도 단일 zip.OpenReader로 1회만 열어 처리
+	extLower := strings.ToLower(filepath.Ext(archivePath))
+	if extLower == ".zip" || extLower == ".cbz" {
+		zr, openErr := zip.OpenReader(archivePath)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer func() { _ = zr.Close() }()
+
+		if kind, bookEntries, bookErr := util.ListZipBookEntriesFromZipReader(&zr.Reader); bookErr == nil && len(bookEntries) > 0 {
+			chapters := make([]scannedChapter, 0, len(bookEntries))
+			for idx, entryName := range bookEntries {
+				rawBytes, readErr := util.ReadZipEntryBytes(archivePath, entryName)
+				if readErr != nil {
+					continue
+				}
+				baseName := filepath.Base(strings.ReplaceAll(entryName, "\\", "/"))
+				entryTitle := strings.TrimSuffix(baseName, filepath.Ext(baseName))
+				if len(bookEntries) == 1 && title != "" {
+					entryTitle = title
+				}
+				entryPath := util.JoinZipEntryPath(archivePath, entryName)
+
+				if kind == "epub" {
+					totalBytes, totalPositions := util.EstimateEpubBytesPositions(rawBytes)
+					chapters = append(chapters, scannedChapter{
+						Title:          entryTitle,
+						ChapterNumber:  idx + 1,
+						Path:           entryPath,
+						Pages:          []scannedPage{},
+						PageCount:      totalPositions,
+						TotalBytes:     totalBytes,
+						TotalPositions: totalPositions,
+					})
+				} else if kind == "txt" {
+					decodedStr, _, decErr := util.DecodeRawText(rawBytes)
+					if decErr != nil || strings.TrimSpace(decodedStr) == "" {
+						continue
+					}
+					runeCount := utf8.RuneCountInString(decodedStr)
+					chapters = append(chapters, scannedChapter{
+						Title:          entryTitle,
+						ChapterNumber:  idx + 1,
+						Path:           entryPath,
+						Pages:          []scannedPage{},
+						PageCount:      int(math.Max(1, math.Ceil(float64(runeCount)/1000.0))),
+						TotalBytes:     int64(len(rawBytes)),
+						TotalPositions: runeCount,
+					})
+				}
+			}
+			if len(chapters) > 0 {
+				result.Chapters = chapters
+				result.ChapterCount = len(chapters)
+				return result, nil
+			}
+		}
+
+		chapter := s.analyzeZipReaderAsChapter(&zr.Reader, archivePath, title, 1)
+		result.Chapters = append(result.Chapters, *chapter)
+		return result, nil
+	}
+
 	// 아카이브를 챕터로 분석하여 추가 (Chapter 1)
 	chapter, err := s.analyzeArchiveAsChapter(archivePath, title, 1)
 	if err != nil {
@@ -2887,6 +2951,10 @@ func (s *Scanner) analyzeArchiveAsChapter(archivePath, title string, chapterNum 
 	}
 	defer func() { _ = r.Close() }()
 
+	return s.analyzeZipReaderAsChapter(&r.Reader, archivePath, title, chapterNum), nil
+}
+
+func (s *Scanner) analyzeZipReaderAsChapter(r *zip.Reader, archivePath, title string, chapterNum int) *scannedChapter {
 	var imageFiles []string
 	for _, f := range r.File {
 		if !f.FileInfo().IsDir() && isImage(f.Name) {
@@ -2894,6 +2962,23 @@ func (s *Scanner) analyzeArchiveAsChapter(archivePath, title string, chapterNum 
 		}
 	}
 	natsort.Sort(imageFiles)
+
+	// 이미지가 없고 .txt 파일만 들어있는 ZIP/CBZ 아카이브는 텍스트 챕터(EPUB 뷰어 대상)로 처리
+	if len(imageFiles) == 0 {
+		decodedStr, totalBytes, _, txtErr := util.ReadTextFromZipArchive(archivePath)
+		if txtErr == nil && strings.TrimSpace(decodedStr) != "" {
+			runeCount := utf8.RuneCountInString(decodedStr)
+			return &scannedChapter{
+				Title:          title,
+				ChapterNumber:  chapterNum,
+				Path:           archivePath,
+				Pages:          []scannedPage{},
+				PageCount:      int(math.Max(1, math.Ceil(float64(runeCount)/1000.0))),
+				TotalBytes:     totalBytes,
+				TotalPositions: runeCount,
+			}
+		}
+	}
 
 	// 이미지 크기 추출 (Lazy Analysis)
 	pages := make([]scannedPage, len(imageFiles))
@@ -2913,7 +2998,7 @@ func (s *Scanner) analyzeArchiveAsChapter(archivePath, title string, chapterNum 
 		Path:          archivePath,
 		Pages:         pages,
 		PageCount:     len(pages),
-	}, nil
+	}
 }
 
 // analyzeChapter scans a folder as a chapter
