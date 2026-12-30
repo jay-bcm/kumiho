@@ -43,7 +43,7 @@ var (
 
 // 지원하는 이미지 확장자
 var imageExtensions = map[string]bool{
-	".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true, ".bmp": true,
+	".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true, ".bmp": true, ".tif": true, ".tiff": true,
 }
 
 // 지원하는 아카이브 확장자
