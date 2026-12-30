@@ -314,7 +314,7 @@ func TestSeriesThumbnailFallbackOrder(t *testing.T) {
 	exec(`DELETE FROM pages WHERE id='next'`)
 	assertCover(200, "volume")
 	exec(`UPDATE volumes SET thumbnail_path=NULL WHERE id='v'`)
-	assertCover(404, "")
+	assertCover(302, "")
 
 	epub, err := os.Create(filepath.Join(dir, "book.epub"))
 	if err != nil {

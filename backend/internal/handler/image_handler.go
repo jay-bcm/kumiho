@@ -131,6 +131,7 @@ func (h *ImageHandler) redirectThumbnailPlaceholder(c *fiber.Ctx, hasAudio bool)
 	if hasAudio {
 		placeholderPath = "/audio-kumiho.png"
 	}
+	c.Set("Cache-Control", "private, max-age=300")
 	return c.Redirect(placeholderPath, fiber.StatusFound)
 }
 
@@ -646,6 +647,7 @@ func (h *ImageHandler) getThumbnail(c *fiber.Ctx, resourceType, resourceID strin
 			}
 		}
 
+		fallbackPlaceholderAudio = series.LibraryType == "audiobook"
 		customThumbnailPath = storedThumbnailPath(series.ThumbnailPath)
 
 		if customThumbnailPath == "" {
@@ -676,13 +678,19 @@ func (h *ImageHandler) getThumbnail(c *fiber.Ctx, resourceType, resourceID strin
 								break
 							}
 
-							if coverData, coverMT, coverErr := util.ExtractEpubCover(chapters[0].Path); coverErr == nil {
-								ext := thumbnailExtFromMediaType(coverMT)
-								newThumbPath := filepath.Join(thumbnailsDir, hashString+ext)
-								if writeErr := ensureThumbnailFileAtomic(newThumbPath, coverData); writeErr == nil {
-									series.ThumbnailPath = &newThumbPath
-									_ = h.seriesRepo.UpdateThumbnail(nil, series)
-									customThumbnailPath = newThumbPath
+							epubRetryKey := "epub-series:" + chapters[0].Path
+							if !h.shouldSkipPdfThumbnailRetry(epubRetryKey) {
+								if coverData, coverMT, coverErr := util.ExtractEpubCover(chapters[0].Path); coverErr == nil {
+									ext := thumbnailExtFromMediaType(coverMT)
+									newThumbPath := filepath.Join(thumbnailsDir, hashString+ext)
+									if writeErr := ensureThumbnailFileAtomic(newThumbPath, coverData); writeErr == nil {
+										series.ThumbnailPath = &newThumbPath
+										_ = h.seriesRepo.UpdateThumbnail(nil, series)
+										customThumbnailPath = newThumbPath
+										h.clearPdfThumbnailRetryFailure(epubRetryKey)
+									}
+								} else {
+									h.markPdfThumbnailRetryFailure(epubRetryKey)
 								}
 							}
 						}
@@ -911,7 +919,7 @@ func (h *ImageHandler) getThumbnail(c *fiber.Ctx, resourceType, resourceID strin
 	}
 
 	if customThumbnailPath == "" && archivePath == "" && firstPagePath == "" {
-		if resourceType == "volumes" {
+		if resourceType == "volumes" || resourceType == "series" {
 			return h.redirectThumbnailPlaceholder(c, fallbackPlaceholderAudio)
 		}
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
