@@ -242,4 +242,19 @@ func TestConnectRepairsSystemLikesLibrary(t *testing.T) {
 		t.Fatalf("system-likes not repaired correctly: got (%s, %s, %s, %s, %t, %s, %s, %s)",
 			name, path, libType, libraryType, isVisible, viewMode, readDirection, pageTransition)
 	}
+
+	// Once valid (type='SYSTEM'), user visibility/order changes must survive restart.
+	if _, err = DB.Exec(`UPDATE libraries SET is_visible = 0, sort_order = 5 WHERE id = 'system-likes'`); err != nil {
+		t.Fatalf("update system-likes visibility error = %v", err)
+	}
+	if err = ensureSystemLikesLibrary(); err != nil {
+		t.Fatalf("second ensureSystemLikesLibrary() error = %v", err)
+	}
+	var sortOrder int
+	if err = DB.QueryRow(`SELECT is_visible, sort_order FROM libraries WHERE id = 'system-likes'`).Scan(&isVisible, &sortOrder); err != nil {
+		t.Fatalf("re-read system-likes error = %v", err)
+	}
+	if isVisible || sortOrder != 5 {
+		t.Fatalf("expected user settings preserved (is_visible=false, sort_order=5), got (%t, %d)", isVisible, sortOrder)
+	}
 }

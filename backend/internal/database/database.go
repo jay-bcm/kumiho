@@ -147,16 +147,16 @@ func ensureSystemLikesLibrary() error {
 				datetime('now'), datetime('now'), 0
 			)
 			ON CONFLICT(id) DO UPDATE SET
-				name = excluded.name,
-				path = excluded.path,
+				name = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.name ELSE libraries.name END,
+				path = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.path ELSE libraries.path END,
 				type = excluded.type,
 				library_type = excluded.library_type,
-				is_visible = excluded.is_visible,
-				default_view_mode = excluded.default_view_mode,
-				default_read_direction = excluded.default_read_direction,
-				default_page_transition = excluded.default_page_transition,
-				sort_order = excluded.sort_order,
-				updated_at = datetime('now')
+				is_visible = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.is_visible ELSE libraries.is_visible END,
+				default_view_mode = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.default_view_mode ELSE libraries.default_view_mode END,
+				default_read_direction = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.default_read_direction ELSE libraries.default_read_direction END,
+				default_page_transition = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.default_page_transition ELSE libraries.default_page_transition END,
+				sort_order = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.sort_order ELSE libraries.sort_order END,
+				updated_at = CASE WHEN libraries.type != 'SYSTEM' THEN datetime('now') ELSE libraries.updated_at END
 		`); err != nil {
 			return fmt.Errorf("upsert system-likes library: %w", err)
 		}
@@ -174,15 +174,15 @@ func ensureSystemLikesLibrary() error {
 				datetime('now'), datetime('now'), 0
 			)
 			ON CONFLICT(id) DO UPDATE SET
-				name = excluded.name,
+				name = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.name ELSE libraries.name END,
 				type = excluded.type,
 				library_type = excluded.library_type,
-				is_visible = excluded.is_visible,
-				default_view_mode = excluded.default_view_mode,
-				default_read_direction = excluded.default_read_direction,
-				default_page_transition = excluded.default_page_transition,
-				sort_order = excluded.sort_order,
-				updated_at = datetime('now')
+				is_visible = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.is_visible ELSE libraries.is_visible END,
+				default_view_mode = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.default_view_mode ELSE libraries.default_view_mode END,
+				default_read_direction = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.default_read_direction ELSE libraries.default_read_direction END,
+				default_page_transition = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.default_page_transition ELSE libraries.default_page_transition END,
+				sort_order = CASE WHEN libraries.type != 'SYSTEM' THEN excluded.sort_order ELSE libraries.sort_order END,
+				updated_at = CASE WHEN libraries.type != 'SYSTEM' THEN datetime('now') ELSE libraries.updated_at END
 		`); err != nil {
 			return fmt.Errorf("upsert system-likes library: %w", err)
 		}
