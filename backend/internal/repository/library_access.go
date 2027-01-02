@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/aha-hyeong/kumiho/backend/internal/database"
+	"github.com/aha-hyeong/kumiho/backend/internal/util"
 )
 
 // LibraryResource 라이브러리에 속한 리소스 종류
@@ -27,6 +28,12 @@ var resourceLibraryQueries = map[LibraryResource]string{
 // IsHiddenFromUser 리소스가 사용자에게 허용되지 않은 라이브러리에 있는지 확인한다.
 // 없는 리소스는 숨길 것이 없으므로 false다.
 func (r *UserRepository) IsHiddenFromUser(q database.Queryer, userID string, resource LibraryResource, id string) (bool, error) {
+	if resource == LibraryResourcePage {
+		if chapterID, _, ok := util.ParseVirtualPageID(id); ok {
+			resource = LibraryResourceChapter
+			id = chapterID
+		}
+	}
 	query, ok := resourceLibraryQueries[resource]
 	if !ok {
 		return false, fmt.Errorf("unknown library resource: %q", resource)

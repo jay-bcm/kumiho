@@ -377,16 +377,23 @@ func (r *VolumeRepository) GetFirstPageID(db database.Queryer, volumeID string) 
 	db = database.GetQueryer(db)
 	var pageID string
 	err := db.QueryRow(
-		`SELECT p.id 
-		 FROM pages p
-		 JOIN chapters c ON p.chapter_id = c.id
-		 WHERE c.volume_id = ?
-		 ORDER BY c.chapter_number, p.page_number
-		 LIMIT 1`,
+		`SELECT COALESCE(
+			(SELECT c.id || ':' || c.first_page_number
+			 FROM chapters c
+			 WHERE c.volume_id = ?1 AND c.first_page_path != ''
+			 ORDER BY c.chapter_number, c.id
+			 LIMIT 1),
+			(SELECT p.id
+			 FROM pages p
+			 JOIN chapters c ON p.chapter_id = c.id
+			 WHERE c.volume_id = ?1
+			 ORDER BY c.chapter_number, p.page_number
+			 LIMIT 1)
+		)`,
 		volumeID,
 	).Scan(&pageID)
 
-	if err == sql.ErrNoRows {
+	if err == sql.ErrNoRows || pageID == "" {
 		return "", nil
 	}
 	if err != nil {
@@ -1147,17 +1154,30 @@ func (r *VolumeRepository) GetFirstPageIDsBatch(db database.Queryer, volumeIDs [
 	}
 
 	query := fmt.Sprintf(`
-		WITH RankedPages AS (
-			SELECT c.volume_id, p.id AS page_id,
-			       ROW_NUMBER() OVER (PARTITION BY c.volume_id ORDER BY c.chapter_number, p.page_number) AS rn
+		WITH CandidatePages AS (
+			SELECT c.volume_id, c.chapter_number, c.first_page_number AS page_number,
+			       (c.id || ':' || c.first_page_number) AS page_id
+			FROM chapters c
+			WHERE c.volume_id IN (%s) AND c.first_page_path != ''
+			UNION ALL
+			SELECT c.volume_id, c.chapter_number, p.page_number, p.id AS page_id
 			FROM pages p
 			JOIN chapters c ON p.chapter_id = c.id
-			WHERE c.volume_id IN (%s)
+			WHERE c.volume_id IN (%s) AND c.first_page_path = ''
+		),
+		RankedPages AS (
+			SELECT volume_id, page_id,
+			       ROW_NUMBER() OVER (PARTITION BY volume_id ORDER BY chapter_number, page_number) AS rn
+			FROM CandidatePages
 		)
 		SELECT volume_id, page_id FROM RankedPages WHERE rn = 1
-	`, strings.Join(placeholders, ","))
+	`, strings.Join(placeholders, ","), strings.Join(placeholders, ","))
 
-	rows, err := db.Query(query, args...)
+	doubleArgs := make([]interface{}, 0, len(args)*2)
+	doubleArgs = append(doubleArgs, args...)
+	doubleArgs = append(doubleArgs, args...)
+
+	rows, err := db.Query(query, doubleArgs...)
 	if err != nil {
 		return nil, err
 	}
