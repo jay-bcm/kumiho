@@ -796,16 +796,19 @@ func (r *SeriesRepository) FindCoverPage(seriesID string) (*model.Page, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var page model.Page
-	err = tx.QueryRow(`SELECT p.id, p.chapter_id, p.page_number, p.path, p.width, p.height
-		FROM series s JOIN pages p ON p.id = s.cover_page_id WHERE s.id = ?`, seriesID).
-		Scan(&page.ID, &page.ChapterID, &page.PageNumber, &page.Path, &page.Width, &page.Height)
-	if err == nil {
-		return &page, nil
-	}
-	if err != sql.ErrNoRows {
+
+	var cachedID sql.NullString
+	if err = tx.QueryRow(`SELECT cover_page_id FROM series WHERE id = ?`, seriesID).Scan(&cachedID); err != nil {
 		return nil, err
 	}
+	if cachedID.Valid && cachedID.String != "" {
+		if page, findErr := NewPageRepository().FindByID(tx, cachedID.String); findErr == nil {
+			return page, nil
+		} else if findErr != sql.ErrNoRows {
+			return nil, findErr
+		}
+	}
+
 	id, err := r.GetFirstPageID(tx, seriesID)
 	if err != nil {
 		return nil, err
@@ -819,25 +822,34 @@ func (r *SeriesRepository) FindCoverPage(seriesID string) (*model.Page, error) {
 			defer coverPageWriter.Unlock()
 			// Recompute under the write lock in case a scan changed page order after our read.
 			_, _ = db.Exec(`UPDATE series SET cover_page_id = `+firstPageIDExpr+`
-				WHERE id = ?1 AND (cover_page_id IS NULL OR NOT EXISTS (
-					SELECT 1 FROM pages WHERE id = series.cover_page_id))`, seriesID)
+				WHERE id = ?1 AND (cover_page_id IS NULL OR (
+					instr(cover_page_id, ':') = 0 AND NOT EXISTS (
+						SELECT 1 FROM pages WHERE id = series.cover_page_id)))`, seriesID)
 		}()
 	}
 	return found, nil
 }
 
 // 최소 권 번호에서 페이지를 찾으면 뒤 권의 페이지는 정렬할 필요가 없다.
+// chapters.first_page_path(압축 매니페스트)를 우선 사용하고, 레거시 pages 테이블 행이 있으면 함께 고려한다.
 const firstPageIDExpr = `COALESCE((
-	SELECT p.id FROM pages p
-	WHERE p.chapter_id = (
-		SELECT c.id FROM volumes v
-		JOIN chapters c ON c.volume_id = v.id
-		WHERE v.series_id = ?1
-		  AND v.volume_number = (SELECT MIN(volume_number) FROM volumes WHERE series_id = ?1)
-		  AND EXISTS (SELECT 1 FROM pages p2 WHERE p2.chapter_id = c.id)
-		ORDER BY c.chapter_number, v.id, c.id LIMIT 1
-	)
-	ORDER BY p.page_number, p.id LIMIT 1
+	SELECT CASE
+		WHEN c.first_page_path != '' THEN c.id || ':' || c.first_page_number
+		ELSE (SELECT p.id FROM pages p WHERE p.chapter_id = c.id ORDER BY p.page_number, p.id LIMIT 1)
+	END
+	FROM volumes v
+	JOIN chapters c ON c.volume_id = v.id
+	WHERE v.series_id = ?1
+	  AND v.volume_number = (SELECT MIN(volume_number) FROM volumes WHERE series_id = ?1)
+	  AND (c.first_page_path != '' OR EXISTS (SELECT 1 FROM pages p2 WHERE p2.chapter_id = c.id))
+	ORDER BY c.chapter_number, v.id, c.id LIMIT 1
+), (
+	SELECT c.id || ':' || c.first_page_number
+	FROM chapters c
+	JOIN volumes v ON c.volume_id = v.id
+	WHERE v.series_id = ?1 AND c.first_page_path != ''
+	ORDER BY v.volume_number, c.chapter_number, v.id, c.id
+	LIMIT 1
 ), (
 	SELECT p.id
 	FROM pages p
@@ -1360,17 +1372,20 @@ func (r *SeriesRepository) GetFirstPageIDsBatch(db database.Queryer, seriesIDs [
 	// 먼저 고른 뒤 그 챕터의 첫 페이지만 읽는다. 결과는 GetFirstPageID와 같다.
 	query := fmt.Sprintf(`
 		WITH FirstChapters AS (
-			SELECT series_id, chapter_id FROM (
-				SELECT v.series_id, c.id AS chapter_id,
+			SELECT series_id, chapter_id, first_page_path, first_page_number FROM (
+				SELECT v.series_id, c.id AS chapter_id, c.first_page_path, c.first_page_number,
 				       ROW_NUMBER() OVER (PARTITION BY v.series_id ORDER BY v.volume_number, c.chapter_number, v.id, c.id) AS rn
 				FROM volumes v
 				JOIN chapters c ON c.volume_id = v.id
 				WHERE v.series_id IN (%s)
-				  AND EXISTS (SELECT 1 FROM pages p WHERE p.chapter_id = c.id)
+				  AND (c.first_page_path != '' OR EXISTS (SELECT 1 FROM pages p WHERE p.chapter_id = c.id))
 			) WHERE rn = 1
 		)
 		SELECT fc.series_id,
-		       (SELECT p.id FROM pages p WHERE p.chapter_id = fc.chapter_id ORDER BY p.page_number, p.id LIMIT 1)
+		       CASE
+		           WHEN fc.first_page_path != '' THEN fc.chapter_id || ':' || fc.first_page_number
+		           ELSE (SELECT p.id FROM pages p WHERE p.chapter_id = fc.chapter_id ORDER BY p.page_number, p.id LIMIT 1)
+		       END
 		FROM FirstChapters fc
 	`, strings.Join(placeholders, ","))
 

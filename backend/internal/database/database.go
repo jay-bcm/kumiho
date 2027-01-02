@@ -92,7 +92,7 @@ func Close() error {
 // 마이그레이션 버전 관리
 // ============================================================
 
-const latestMigrationVersion = 49
+const latestMigrationVersion = 50
 
 // getMigrationVersion server_settings에서 현재 마이그레이션 버전 조회
 func getMigrationVersion() int {
@@ -370,6 +370,9 @@ func Migrate() error {
 		total_positions INTEGER DEFAULT 0,
 		has_audio BOOLEAN DEFAULT 0,
 		duration REAL, -- 오디오 길이 (초)
+		pages_manifest BLOB,
+		first_page_path TEXT NOT NULL DEFAULT '',
+		first_page_number INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
@@ -666,6 +669,7 @@ func Migrate() error {
 		{47, "시리즈 자동 커버 페이지 캐시 추가", migrateSeriesCoverPage},
 		{48, "시리즈 집계용 커버링 인덱스 추가", migrateSeriesMetricsIndexes},
 		{49, "볼륨 부모 ID 커버링 인덱스 추가", migrateVolumesParentIndex},
+		{50, "챕터별 압축 페이지 매니페스트 마이그레이션", migrateCompactPagesManifest},
 	}
 
 	// 필요한 마이그레이션만 실행

@@ -7,6 +7,7 @@ import (
 
 	"github.com/aha-hyeong/kumiho/backend/internal/database"
 	"github.com/aha-hyeong/kumiho/backend/internal/model"
+	"github.com/aha-hyeong/kumiho/backend/internal/util"
 
 	"github.com/google/uuid"
 )
@@ -141,6 +142,16 @@ func (r *ChapterRepository) UpdatePageCount(db database.Queryer, id string, page
 // GetFirstPageID 챕터의 첫 번째 페이지 ID 조회 (썸네일용)
 func (r *ChapterRepository) GetFirstPageID(db database.Queryer, chapterID string) (string, error) {
 	db = database.GetQueryer(db)
+
+	var firstPath string
+	var firstNum int
+	if err := db.QueryRow(
+		`SELECT first_page_path, first_page_number FROM chapters WHERE id = ?`,
+		chapterID,
+	).Scan(&firstPath, &firstNum); err == nil && firstPath != "" {
+		return util.FormatVirtualPageID(chapterID, firstNum), nil
+	}
+
 	var pageID string
 	err := db.QueryRow(
 		`SELECT id FROM pages WHERE chapter_id = ? ORDER BY page_number LIMIT 1`,
