@@ -384,6 +384,28 @@ func (h *SeriesHandler) UpdateSeries(c *fiber.Ctx) error {
 		})
 	}
 
+	if h.settingRepo != nil {
+		if setting, sErr := h.settingRepo.GetByKey(nil, util.SettingMetadataSidecarWriteback); sErr == nil && setting != nil && strings.EqualFold(strings.TrimSpace(setting.Value), "true") {
+			sidecar := util.SidecarMetadata{
+				Title:       series.Title,
+				Description: series.Description,
+			}
+			if series.Metadata != nil {
+				sidecar.OriginalTitle = series.Metadata.OriginalTitle
+				sidecar.Authors = series.Metadata.Authors
+				sidecar.Publisher = series.Metadata.Publisher
+				sidecar.PublicationYear = series.Metadata.PublicationYear
+				sidecar.PublishedAt = series.Metadata.PublishedAt
+				sidecar.ISBN = series.Metadata.ISBN
+				sidecar.Tags = series.Metadata.Tags
+				sidecar.Status = series.Metadata.Status
+			}
+			if wErr := util.WriteSeriesComicInfo(series.Path, sidecar); wErr != nil {
+				log.Printf("[SERIES_HANDLER] sidecar write-back skipped for %s: %v", series.Path, wErr)
+			}
+		}
+	}
+
 	h.assignSeriesDisplayTitle(series)
 	return c.JSON(series)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -378,6 +379,8 @@ func (s *MetadataService) ApplySeriesMetadata(ctx context.Context, seriesID stri
 		return nil, err
 	}
 
+	s.writeBackSidecarIfEnabled(series)
+
 	s.enrichSeriesThumbnail(series)
 	s.assignSeriesDisplayTitle(series)
 
@@ -387,6 +390,36 @@ func (s *MetadataService) ApplySeriesMetadata(ctx context.Context, seriesID stri
 		AppliedAt:     time.Now(),
 		CoverURL:      coverURL,
 	}, nil
+}
+
+func (s *MetadataService) writeBackSidecarIfEnabled(series *model.Series) {
+	if series == nil || s.settingRepo == nil {
+		return
+	}
+	setting, err := s.settingRepo.GetByKey(nil, util.SettingMetadataSidecarWriteback)
+	if err != nil || setting == nil || !strings.EqualFold(strings.TrimSpace(setting.Value), "true") {
+		return
+	}
+	meta := util.SidecarMetadata{
+		Title:       series.Title,
+		Description: series.Description,
+	}
+	if series.Metadata != nil {
+		meta.OriginalTitle = series.Metadata.OriginalTitle
+		meta.Authors = series.Metadata.Authors
+		meta.Publisher = series.Metadata.Publisher
+		meta.PublicationYear = series.Metadata.PublicationYear
+		meta.PublishedAt = series.Metadata.PublishedAt
+		meta.ISBN = series.Metadata.ISBN
+		meta.Tags = series.Metadata.Tags
+		meta.Status = series.Metadata.Status
+		if strings.TrimSpace(meta.Description) == "" {
+			meta.Description = series.Metadata.Description
+		}
+	}
+	if wErr := util.WriteSeriesComicInfo(series.Path, meta); wErr != nil {
+		log.Printf("[METADATA] sidecar write-back skipped for %s: %v", series.Path, wErr)
+	}
 }
 
 func (s *MetadataService) ResetLibraryMetadata(ctx context.Context, libraryID string) (*MetadataResetResult, error) {
