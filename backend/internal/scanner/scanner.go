@@ -2860,16 +2860,23 @@ func (s *Scanner) analyzeArchiveAsVolume(archivePath, title string, volumeNum in
 		Extension:    strings.ToUpper(strings.TrimPrefix(filepath.Ext(archivePath), ".")),
 	}
 
-	if ciMeta, ciErr := util.ExtractArchiveComicInfo(archivePath); ciErr == nil && ciMeta != nil {
-		result.Description = ciMeta.Description
-		result.Authors = ciMeta.Authors
-		result.PublicationYear = ciMeta.PublicationYear
-	}
-
-	// ZIP/CBZ 내부에 이미지가 없고 .epub 리스트만 또는 .txt 리스트만 있는 경우 각 항목을 개별 챕터로 등록
+	// ZIP/CBZ는 단일 zip.OpenReader로 ComicInfo.xml + TXT/EPUB 목록 + 페이지 목록을 1회만 열어 처리
 	extLower := strings.ToLower(filepath.Ext(archivePath))
 	if extLower == ".zip" || extLower == ".cbz" {
-		if kind, bookEntries, bookErr := util.ListZipBookEntries(archivePath); bookErr == nil && len(bookEntries) > 0 {
+		zr, openErr := zip.OpenReader(archivePath)
+		if openErr != nil {
+			return nil, openErr
+		}
+		defer func() { _ = zr.Close() }()
+
+		if ciMeta, ciErr := util.ExtractComicInfoFromZipReader(&zr.Reader); ciErr == nil && ciMeta != nil {
+			result.Description = ciMeta.Description
+			result.Authors = ciMeta.Authors
+			result.PublicationYear = ciMeta.PublicationYear
+		}
+
+		// ZIP/CBZ 내부에 이미지가 없고 .epub 리스트만 또는 .txt 리스트만 있는 경우 각 항목을 개별 챕터로 등록
+		if kind, bookEntries, bookErr := util.ListZipBookEntriesFromZipReader(&zr.Reader); bookErr == nil && len(bookEntries) > 0 {
 			chapters := make([]scannedChapter, 0, len(bookEntries))
 			for idx, entryName := range bookEntries {
 				rawBytes, readErr := util.ReadZipEntryBytes(archivePath, entryName)
@@ -2917,6 +2924,10 @@ func (s *Scanner) analyzeArchiveAsVolume(archivePath, title string, volumeNum in
 				return result, nil
 			}
 		}
+
+		chapter := s.analyzeZipReaderAsChapter(&zr.Reader, archivePath, title, 1)
+		result.Chapters = append(result.Chapters, *chapter)
+		return result, nil
 	}
 
 	// 아카이브를 챕터로 분석하여 추가 (Chapter 1)
@@ -2994,6 +3005,10 @@ func (s *Scanner) analyzeArchiveAsChapter(archivePath, title string, chapterNum 
 	}
 	defer func() { _ = r.Close() }()
 
+	return s.analyzeZipReaderAsChapter(&r.Reader, archivePath, title, chapterNum), nil
+}
+
+func (s *Scanner) analyzeZipReaderAsChapter(r *zip.Reader, archivePath, title string, chapterNum int) *scannedChapter {
 	var imageFiles []string
 	for _, f := range r.File {
 		if !f.FileInfo().IsDir() && isImage(f.Name) {
@@ -3015,7 +3030,7 @@ func (s *Scanner) analyzeArchiveAsChapter(archivePath, title string, chapterNum 
 				PageCount:      int(math.Max(1, math.Ceil(float64(runeCount)/1000.0))),
 				TotalBytes:     totalBytes,
 				TotalPositions: runeCount,
-			}, nil
+			}
 		}
 	}
 
@@ -3037,7 +3052,7 @@ func (s *Scanner) analyzeArchiveAsChapter(archivePath, title string, chapterNum 
 		Path:          archivePath,
 		Pages:         pages,
 		PageCount:     len(pages),
-	}, nil
+	}
 }
 
 // analyzeChapter scans a folder as a chapter

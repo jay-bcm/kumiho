@@ -214,18 +214,11 @@ func ParseSeriesJSON(data []byte) (*SidecarMetadata, error) {
 	return meta, nil
 }
 
-// ExtractArchiveComicInfo reads ComicInfo.xml from inside a .cbz/.zip archive if present.
-func ExtractArchiveComicInfo(archivePath string) (*SidecarMetadata, error) {
-	ext := strings.ToLower(filepath.Ext(archivePath))
-	if ext != ".cbz" && ext != ".zip" {
+// ExtractComicInfoFromZipReader reads ComicInfo.xml from an already-opened zip.Reader.
+func ExtractComicInfoFromZipReader(r *zip.Reader) (*SidecarMetadata, error) {
+	if r == nil {
 		return nil, nil
 	}
-	r, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Close()
-
 	var target *zip.File
 	for _, f := range r.File {
 		if f.FileInfo().IsDir() {
@@ -256,6 +249,21 @@ func ExtractArchiveComicInfo(archivePath string) (*SidecarMetadata, error) {
 		return nil, err
 	}
 	return ParseComicInfoXML(data)
+}
+
+// ExtractArchiveComicInfo reads ComicInfo.xml from inside a .cbz/.zip archive if present.
+func ExtractArchiveComicInfo(archivePath string) (*SidecarMetadata, error) {
+	ext := strings.ToLower(filepath.Ext(archivePath))
+	if ext != ".cbz" && ext != ".zip" {
+		return nil, nil
+	}
+	r, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+
+	return ExtractComicInfoFromZipReader(&r.Reader)
 }
 
 // ReadSeriesSidecarMetadata reads and merges sidecar metadata for a series path.

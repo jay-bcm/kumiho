@@ -37,15 +37,12 @@ func isArchiveImageExt(ext string) bool {
 	}
 }
 
-// ListZipBookEntries inspects a ZIP/CBZ archive and returns sorted entry names
-// when the archive contains ONLY .epub files ("epub") or ONLY .txt files ("txt")
-// with zero image files.
-func ListZipBookEntries(archivePath string) (string, []string, error) {
-	r, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return "", nil, err
+// ListZipBookEntriesFromZipReader inspects an already-opened zip.Reader and returns
+// sorted entry names when it contains ONLY .epub or ONLY .txt files with zero images.
+func ListZipBookEntriesFromZipReader(r *zip.Reader) (string, []string, error) {
+	if r == nil {
+		return "", nil, ErrNotTextOnlyArchive
 	}
-	defer func() { _ = r.Close() }()
 
 	var epubNames []string
 	var txtNames []string
@@ -82,6 +79,19 @@ func ListZipBookEntries(archivePath string) (string, []string, error) {
 		return "txt", txtNames, nil
 	}
 	return "", nil, ErrNotTextOnlyArchive
+}
+
+// ListZipBookEntries inspects a ZIP/CBZ archive and returns sorted entry names
+// when the archive contains ONLY .epub files ("epub") or ONLY .txt files ("txt")
+// with zero image files.
+func ListZipBookEntries(archivePath string) (string, []string, error) {
+	r, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = r.Close() }()
+
+	return ListZipBookEntriesFromZipReader(&r.Reader)
 }
 
 // ReadZipEntryBytes reads a single entry from a ZIP/CBZ archive by exact entry name.
