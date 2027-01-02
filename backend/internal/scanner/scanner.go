@@ -1362,6 +1362,10 @@ func (s *Scanner) processArchiveAsSeries(
 			log.Printf("[SCANNER] Failed to extract EPUB metadata for %s: %v", archivePath, mErr)
 		}
 	}
+	sidecarMeta, sidecarErr := util.ReadSeriesSidecarMetadata(archivePath)
+	if sidecarErr != nil {
+		log.Printf("[SCANNER] Failed to read sidecar metadata for %s: %v", archivePath, sidecarErr)
+	}
 	// 파일 수정 시간 확인
 	var lastModified time.Time
 	info, iErr := os.Stat(archivePath)
@@ -1374,6 +1378,9 @@ func (s *Scanner) processArchiveAsSeries(
 	if existing, ok := existingSeriesMap[archivePath]; ok {
 		series = existing
 		seriesChanged := false
+		if sidecarMeta != nil && s.applySidecarMetadataToSeries(series, sidecarMeta, true) {
+			seriesChanged = true
+		}
 		if epubMeta != nil && s.applyEpubMetadataToSeries(series, epubMeta) {
 			seriesChanged = true
 		}
@@ -1466,6 +1473,9 @@ func (s *Scanner) processArchiveAsSeries(
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(),
 			Extension: strings.ToUpper(strings.TrimPrefix(filepath.Ext(archivePath), ".")),
+		}
+		if sidecarMeta != nil {
+			s.applySidecarMetadataToSeries(series, sidecarMeta, false)
 		}
 		if epubMeta != nil {
 			s.applyEpubMetadataToSeries(series, epubMeta)
@@ -1586,6 +1596,10 @@ func (s *Scanner) processSeries(
 			log.Printf("[SCANNER] Failed to extract EPUB metadata for %s: %v", epubPath, mErr)
 		}
 	}
+	sidecarMeta, sidecarErr := util.ReadSeriesSidecarMetadata(seriesPath)
+	if sidecarErr != nil {
+		log.Printf("[SCANNER] Failed to read sidecar metadata for %s: %v", seriesPath, sidecarErr)
+	}
 	// 기존 시리즈 확인
 	if existing, ok := existingSeriesMap[seriesPath]; ok {
 		series = existing
@@ -1594,6 +1608,9 @@ func (s *Scanner) processSeries(
 		// 기존 PDF 시리즈인데 썸네일이 없는 경우 추출 시도
 		if strings.ToLower(filepath.Ext(seriesPath)) == ".pdf" && (series.ThumbnailPath == nil || *series.ThumbnailPath == "") {
 			s.ensureSeriesPdfThumbnailIfMissing(nil, series, seriesPath, seriesTitle, false)
+		}
+		if sidecarMeta != nil && s.applySidecarMetadataToSeries(series, sidecarMeta, true) {
+			seriesChanged = true
 		}
 		if epubMeta != nil && s.applyEpubMetadataToSeries(series, epubMeta) {
 			seriesChanged = true
@@ -1609,7 +1626,16 @@ func (s *Scanner) processSeries(
 			}
 		}
 		if series.ThumbnailPath == nil || *series.ThumbnailPath == "" {
-			if epubPath != "" {
+			if coverPath := util.FindSeriesSidecarCover(seriesPath); coverPath != "" {
+				series.ThumbnailPath = &coverPath
+				url := util.BuildSeriesThumbnailURL(series.ID, series.ThumbnailPath, time.Now())
+				series.ThumbnailURL = &url
+				if uErr := s.seriesRepo.UpdatePreservingUpdatedAt(nil, series); uErr != nil {
+					log.Printf("[SCANNER] Failed to link sidecar cover for series %s: %v", seriesTitle, uErr)
+				} else {
+					log.Printf("[SCANNER] Linked sidecar cover for series %s: %s", seriesTitle, coverPath)
+				}
+			} else if epubPath != "" {
 				s.ensureSeriesEpubThumbnailIfMissing(nil, series, epubPath, seriesTitle, false)
 			}
 		}
@@ -1629,6 +1655,9 @@ func (s *Scanner) processSeries(
 			},
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(), // 새 시리즈는 현재 시간으로 설정 (최상단 노출)
+		}
+		if sidecarMeta != nil {
+			s.applySidecarMetadataToSeries(series, sidecarMeta, false)
 		}
 		if epubMeta != nil {
 			s.applyEpubMetadataToSeries(series, epubMeta)
@@ -1652,6 +1681,9 @@ func (s *Scanner) processSeries(
 		if foundThumbnailPath != "" {
 			series.ThumbnailPath = &foundThumbnailPath
 			log.Printf("[SCANNER] Linked existing thumbnail for series %s: %s", seriesTitle, foundThumbnailPath)
+		} else if coverPath := util.FindSeriesSidecarCover(seriesPath); coverPath != "" {
+			series.ThumbnailPath = &coverPath
+			log.Printf("[SCANNER] Linked sidecar cover for new series %s: %s", seriesTitle, coverPath)
 		} else if strings.ToLower(filepath.Ext(seriesPath)) == ".pdf" {
 			// PDF 썸네일 새로 추출
 			if newThumbPath, err := s.ensurePdfThumbnail(seriesPath, thumbnailsDir); err == nil {
@@ -2828,6 +2860,12 @@ func (s *Scanner) analyzeArchiveAsVolume(archivePath, title string, volumeNum in
 		Extension:    strings.ToUpper(strings.TrimPrefix(filepath.Ext(archivePath), ".")),
 	}
 
+	if ciMeta, ciErr := util.ExtractArchiveComicInfo(archivePath); ciErr == nil && ciMeta != nil {
+		result.Description = ciMeta.Description
+		result.Authors = ciMeta.Authors
+		result.PublicationYear = ciMeta.PublicationYear
+	}
+
 	// ZIP/CBZ 내부에 이미지가 없고 .epub 리스트만 또는 .txt 리스트만 있는 경우 각 항목을 개별 챕터로 등록
 	extLower := strings.ToLower(filepath.Ext(archivePath))
 	if extLower == ".zip" || extLower == ".cbz" {
@@ -3531,6 +3569,55 @@ func (s *Scanner) applyEpubMetadataToSeries(series *model.Series, meta *util.Epu
 	if year := reYear.FindString(meta.Date); year != "" && strings.TrimSpace(series.Metadata.PublicationYear) != year {
 		series.Metadata.PublicationYear = year
 		changed = true
+	}
+
+	return changed
+}
+
+// applySidecarMetadataToSeries applies ComicInfo.xml / series.json metadata to a series.
+// When onlyEmpty is true (existing series rescan), only blank fields are filled so manual
+// UI edits and plugin-fetched metadata in DB are preserved.
+func (s *Scanner) applySidecarMetadataToSeries(series *model.Series, meta *util.SidecarMetadata, onlyEmpty bool) bool {
+	if series == nil || meta == nil || meta.IsEmpty() {
+		return false
+	}
+	if series.Metadata == nil {
+		series.Metadata = &model.SeriesMetadata{SeriesID: series.ID}
+	}
+
+	changed := false
+	setField := func(target *string, value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		if onlyEmpty && strings.TrimSpace(*target) != "" {
+			return
+		}
+		if strings.TrimSpace(*target) != value {
+			*target = value
+			changed = true
+		}
+	}
+
+	setField(&series.Metadata.OriginalTitle, meta.OriginalTitle)
+	setField(&series.Metadata.Authors, meta.Authors)
+	setField(&series.Metadata.Publisher, meta.Publisher)
+	setField(&series.Metadata.PublishedAt, meta.PublishedAt)
+	setField(&series.Metadata.PublicationYear, meta.PublicationYear)
+	setField(&series.Metadata.ISBN, meta.ISBN)
+	setField(&series.Metadata.Tags, meta.Tags)
+	setField(&series.Description, meta.Description)
+	if strings.TrimSpace(series.Description) != "" && strings.TrimSpace(series.Metadata.Description) == "" {
+		series.Metadata.Description = series.Description
+	}
+	if meta.Status != "" {
+		if !onlyEmpty || strings.TrimSpace(series.Metadata.Status) == "" {
+			if strings.TrimSpace(series.Metadata.Status) != meta.Status {
+				series.Metadata.Status = meta.Status
+				changed = true
+			}
+		}
 	}
 
 	return changed
